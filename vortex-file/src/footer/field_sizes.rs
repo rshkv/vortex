@@ -128,10 +128,12 @@ mod tests {
     use vortex_buffer::ByteBufferMut;
     use vortex_buffer::buffer;
     use vortex_error::VortexResult;
+    use vortex_error::vortex_err;
     use vortex_io::session::RuntimeSession;
     use vortex_layout::session::LayoutSession;
     use vortex_session::VortexSession;
 
+    use crate::OpenOptionsSessionExt;
     use crate::WriteOptionsSessionExt;
     use crate::writer::WriteSummary;
 
@@ -163,6 +165,41 @@ mod tests {
             .write_options()
             .write(&mut buf, root.into_array().to_array_stream())
             .await
+    }
+
+    #[tokio::test]
+    async fn serialized_layout_names_the_segments_of_the_layout() -> VortexResult<()> {
+        let rows = StructArray::from_fields(&[("a", buffer![1u32, 2, 3, 4].into_array())])?;
+        let mut buf = ByteBufferMut::empty();
+        let summary = SESSION
+            .write_options()
+            .write(&mut buf, rows.into_array().to_array_stream())
+            .await?;
+        // A writer holds its layouts in memory. A reopened file views them in its footer.
+        assert!(summary.footer().serialized_layout().is_none());
+        let file = SESSION.open_options().open_buffer(buf.freeze())?;
+        let serialized = file.footer().serialized_layout();
+        let serialized = serialized.ok_or_else(|| vortex_err!("a read footer is serialized"))?;
+
+        let mut viewed = Vec::new();
+        let mut pending = vec![serialized.root()?];
+        while let Some(node) = pending.pop() {
+            viewed.extend(node.segments().unwrap_or_default());
+            pending.extend(node.children().unwrap_or_default());
+        }
+        let mut built = Vec::new();
+        for layout in file.footer().layout().depth_first_traversal() {
+            built.extend(layout?.segment_ids().into_iter().map(|id| *id));
+        }
+        viewed.sort_unstable();
+        built.sort_unstable();
+        assert!(!built.is_empty());
+        assert_eq!(viewed, built);
+        assert_eq!(
+            serialized.encoding_id(serialized.root()?.encoding()),
+            Some(file.footer().layout().encoding_id())
+        );
+        Ok(())
     }
 
     #[tokio::test]

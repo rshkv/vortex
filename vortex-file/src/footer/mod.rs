@@ -35,6 +35,7 @@ use vortex_error::vortex_err;
 use vortex_io::segments::SegmentLocation;
 use vortex_layout::LayoutId;
 use vortex_layout::LayoutRef;
+use vortex_layout::SerializedLayout;
 use vortex_layout::layout_from_flatbuffer_with_options;
 use vortex_session::VortexSession;
 use vortex_session::registry::ReadContext;
@@ -59,6 +60,8 @@ pub(crate) type MetadataSegments = Arc<[(String, SegmentSpec)]>;
 #[derive(Debug, Clone)]
 pub struct Footer {
     root_layout: LayoutRef,
+    // The flatbuffer that `root_layout` views. `None` for a layout that a writer built in memory.
+    serialized_layout: Option<SerializedLayout>,
     segments: Arc<[SegmentSpec]>,
     statistics: Option<FileStatistics>,
     metadata: Arc<[(String, SegmentSpec)]>,
@@ -86,6 +89,7 @@ impl Footer {
     ) -> Self {
         Self {
             root_layout,
+            serialized_layout: None,
             segments_with_metadata: Arc::clone(&segments),
             segments_end: segments_end(&segments),
             segments,
@@ -137,6 +141,8 @@ impl Footer {
             .collect();
         let array_read_ctx = ReadContext::new(array_ids);
 
+        let serialized_layout =
+            SerializedLayout::new(layout_bytes.clone(), layout_read_ctx.clone());
         let root_layout = layout_from_flatbuffer_with_options(
             layout_bytes,
             &dtype,
@@ -162,6 +168,7 @@ impl Footer {
 
         Ok(Self {
             root_layout,
+            serialized_layout: Some(serialized_layout),
             segments_end: segments_end(&segments_with_metadata),
             segments_with_metadata,
             segments,
@@ -175,6 +182,12 @@ impl Footer {
     /// Returns the root [`LayoutRef`] of the file.
     pub fn layout(&self) -> &LayoutRef {
         &self.root_layout
+    }
+
+    /// Returns the layout tree as the file serializes it, or `None` if a writer built the layout
+    /// in memory. A walk over it builds and retains no layout, unlike a walk over [`Self::layout`].
+    pub fn serialized_layout(&self) -> Option<&SerializedLayout> {
+        self.serialized_layout.as_ref()
     }
 
     /// Returns the segment map of the file.

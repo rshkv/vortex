@@ -21,6 +21,7 @@ use crate::DynLayout;
 use crate::LayoutBuildContext;
 use crate::LayoutContext;
 use crate::LayoutDeserialization;
+use crate::LayoutId;
 use crate::LayoutRef;
 use crate::children::ViewedLayoutChildren;
 use crate::flatbuffers::layout;
@@ -44,6 +45,36 @@ static LAYOUT_VERIFIER: LazyLock<VerifierOptions> = LazyLock::new(|| {
         ignore_missing_null_terminator: false,
     }
 });
+
+/// A layout tree as a file serializes it, for a reader that builds no [`LayoutRef`].
+#[derive(Clone, Debug)]
+pub struct SerializedLayout {
+    flatbuffer: FlatBuffer,
+    layout_ctx: ReadContext,
+}
+
+impl SerializedLayout {
+    /// Wraps a layout flatbuffer with the context that resolves its layout encodings.
+    pub fn new(flatbuffer: FlatBuffer, layout_ctx: ReadContext) -> Self {
+        Self {
+            flatbuffer,
+            layout_ctx,
+        }
+    }
+
+    /// Returns the root layout message, whose children and segments are read in place.
+    pub fn root(&self) -> VortexResult<layout::Layout<'_>> {
+        Ok(root_with_opts::<layout::Layout>(
+            &LAYOUT_VERIFIER,
+            &self.flatbuffer,
+        )?)
+    }
+
+    /// Returns the ID of the layout encoding that a layout message names with `encoding`.
+    pub fn encoding_id(&self, encoding: u16) -> Option<LayoutId> {
+        self.layout_ctx.resolve(encoding)
+    }
+}
 
 /// Parse a [`LayoutRef`] from a layout flatbuffer.
 pub fn layout_from_flatbuffer(
